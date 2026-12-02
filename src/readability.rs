@@ -2087,10 +2087,8 @@ impl<'a> Readability<'a> {
                 continue;
             }
             let tmp = self.doc.create_element("div");
-            for c in self.doc.child_nodes(noscript) {
-                let copy = self.doc.deep_clone(c);
-                self.doc.append_child(tmp, copy);
-            }
+            let noscript_html = self.doc.inner_html(noscript);
+            self.doc.set_inner_html(tmp, &noscript_html);
 
             let prev_img = if self.is(prev_element, &local_name!("img")) {
                 prev_element
@@ -2132,8 +2130,9 @@ impl<'a> Readability<'a> {
     /// most likely to be the stuff a user wants to read. Then return it wrapped up in a div.
     fn grab_article(&mut self) -> Option<NodeId> {
         let page = self.doc.body()?;
-        // `page.innerHTML` is saved as a copy of the subtree and restored by copying.
-        let page_cache = self.doc.deep_clone(page);
+        // Saved and restored as HTML, as upstream does: restoring re-parses,
+        // which matters when this algorithm built a tree HTML cannot represent.
+        let page_cache_html = self.doc.inner_html(page);
 
         loop {
             let strip_unlikely_candidates = self.flag_is_active(FLAG_STRIP_UNLIKELYS);
@@ -2585,11 +2584,7 @@ impl<'a> Readability<'a> {
             let text_length = self.inner_text_len(article_content);
             if text_length < self.char_threshold {
                 parse_successful = false;
-                self.doc.clear_children(page);
-                for c in self.doc.child_nodes(page_cache) {
-                    let copy = self.doc.deep_clone(c);
-                    self.doc.append_child(page, copy);
-                }
+                self.doc.set_inner_html(page, &page_cache_html);
 
                 self.attempts.push((article_content, text_length));
 
@@ -2763,5 +2758,29 @@ mod tests {
             }
         }
         assert_eq!(style_property("display:none;--a:\"b\"", "display").as_deref(), Some("none"));
+    }
+
+    /// A retry restores the page with `page.innerHTML = pageCacheHtml`, which
+    /// re-parses: the `<p>` that `_replaceBrs` nests inside another `<p>` comes
+    /// back as a sibling, as in Readability.js on jsdom.
+    #[test]
+    fn retry_restores_page_by_reparsing() {
+        let lorem = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor \
+                     incididunt ut labore et dolore magna aliqua. "
+            .repeat(2);
+        // The first attempt strips the "sidebar" and finds too little text.
+        let html = format!(
+            "<html><head><title>Retry</title></head><body><div class=\"sidebar\">\
+             <p>Intro text here<font><br><br>Second line, after breaks, with commas, here.</font></p>\
+             <p>{lorem}</p><p>{lorem}</p><p>{lorem}</p></div></body></html>"
+        );
+        let article = crate::parse(&html, Some("http://fakehost/"), &Options::default()).unwrap().unwrap();
+        assert!(
+            article
+                .content
+                .contains("<p>Intro text here<span></span></p><p>Second line, after breaks, with commas, here.</p>"),
+            "{}",
+            article.content
+        );
     }
 }
