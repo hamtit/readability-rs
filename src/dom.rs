@@ -522,6 +522,60 @@ impl Document {
         self.push(data)
     }
 
+    /// `element.innerHTML = html`: parses `html` as a fragment in the context
+    /// of the element `id` (scripting disabled, as for [`Self::parse`]) and
+    /// replaces the element's children with the result.
+    ///
+    /// Unlike copying nodes, this re-parses, so a tree that HTML cannot
+    /// represent (such as a `<p>` nested in a `<p>`, which Readability itself
+    /// creates) comes back the way a browser or jsdom would rebuild it.
+    pub fn set_inner_html(&mut self, id: NodeId, html: &str) {
+        let Some(e) = self.element(id) else { return };
+        let (name, attrs) = (e.name.clone(), e.attrs.clone());
+        // Parsed into a separate arena: html5ever's fragment parser appends its
+        // own `<html>` root to the sink's document.
+        let sink = Sink { nodes: RefCell::new(Vec::with_capacity(html.len() / 32 + 16)) };
+        sink.push(NodeData::Document);
+        let mut opts = ParseOpts::default();
+        opts.tree_builder.scripting_enabled = false;
+        // A leading U+FEFF here is text, not a byte order mark.
+        opts.tokenizer.discard_bom = false;
+        let mut parsed = html5ever::parse_fragment(sink, opts, name, attrs, false).one(StrTendril::from(html));
+
+        // Move the parsed arena to the end of this one, shifting node ids.
+        let base = self.nodes.len();
+        let shift = |n: &mut Option<NodeId>| {
+            if let Some(x) = n {
+                *x = NodeId::new(x.index() + base);
+            }
+        };
+        let root = parsed[0].first.map(|r| NodeId::new(r.index() + base));
+        for node in &mut parsed {
+            shift(&mut node.parent);
+            shift(&mut node.prev);
+            shift(&mut node.next);
+            shift(&mut node.first);
+            shift(&mut node.last);
+            match &mut node.data {
+                NodeData::Element(e) => shift(&mut e.template_contents),
+                NodeData::Fragment { owner } => shift(owner),
+                _ => {}
+            }
+        }
+        self.nodes.append(&mut parsed);
+
+        let target = match self.element(id) {
+            Some(ElementData { template_contents: Some(t), .. }) => *t,
+            _ => id,
+        };
+        self.clear_children(target);
+        let Some(root) = root else { return };
+        while let Some(c) = self.first_child(root) {
+            detach(&mut self.nodes, c);
+            link_append(&mut self.nodes, target, c);
+        }
+    }
+
     // ----- navigation -----
 
     #[inline]
@@ -1178,6 +1232,28 @@ mod tests {
             "<p class=\"a\">x &amp; y<br><img src=\"a&quot;b\"></p><!--c--><svg viewBox=\"0 0 1 1\"><path></path></svg>"
         );
         assert_eq!(doc.text_content(body), "x & y");
+    }
+
+    #[test]
+    fn set_inner_html_reparses() {
+        let mut doc = Document::parse("<p id=a>one</p><p id=b>two</p>", None);
+        let body = doc.body().unwrap();
+        // A <p> moved into another <p>: valid as a tree, but not as HTML.
+        let b = doc.children(body)[1];
+        let a = doc.children(body)[0];
+        doc.append_child(a, b);
+        let html = doc.inner_html(body);
+        assert_eq!(html, "<p id=\"a\">one<p id=\"b\">two</p></p>");
+        doc.set_inner_html(body, &html);
+        // As `body.innerHTML = html` rebuilds it in a browser or jsdom.
+        assert_eq!(doc.inner_html(body), "<p id=\"a\">one</p><p id=\"b\">two</p><p></p>");
+        assert_eq!(doc.children(body).len(), 3);
+        assert!(doc.children(body).iter().all(|&c| doc.parent(c) == Some(body)));
+
+        // A leading U+FEFF is text, not a byte order mark; scripting is off.
+        doc.set_inner_html(body, "\u{feff}x<noscript><img src=i></noscript><template><b>t</b></template>");
+        assert_eq!(doc.text_content(body), "\u{feff}x");
+        assert_eq!(doc.inner_html(body), "\u{feff}x<noscript><img src=\"i\"></noscript><template><b>t</b></template>");
     }
 
     #[test]
