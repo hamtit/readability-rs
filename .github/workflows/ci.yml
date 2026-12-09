@@ -33,7 +33,7 @@ jobs:
       release: ${{ steps.env.outputs.RELEASE }}
       tag: ${{ steps.env.outputs.TAG }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - id: env
@@ -79,7 +79,7 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: rustfmt
@@ -120,12 +120,12 @@ jobs:
             curl ca-certificates git python3 unzip
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v4
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: actions/checkout@v7
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -133,7 +133,7 @@ jobs:
           key: ${{ matrix.triple }}-${{ hashFiles('Cargo.lock', 'build.rs') }}
           restore-keys: |
             ${{ matrix.triple }}-
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: tests/test-pages
           key: test-pages-${{ hashFiles('UPSTREAM_COMMIT') }}
@@ -157,7 +157,7 @@ jobs:
       - name: sccache stats
         if: always()
         run: sccache --show-stats
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: addon-${{ matrix.triple }}
           path: readability-rs.${{ matrix.triple }}.node
@@ -171,16 +171,16 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
       - name: Install Rust target
         run: rustup target add wasm32-unknown-unknown
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -188,7 +188,7 @@ jobs:
           key: wasm-${{ hashFiles('Cargo.lock', 'build.rs') }}
           restore-keys: |
             wasm-
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: tests/test-pages
           key: test-pages-${{ hashFiles('UPSTREAM_COMMIT') }}
@@ -201,7 +201,7 @@ jobs:
           bun install --frozen-lockfile
           # Only the wasm module is compared here; the addon is checked in `build`.
           WASM_ONLY=1 bun compare.ts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wasm
           path: out/wasm
@@ -211,18 +211,18 @@ jobs:
     needs: [config, build, wasm]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: addon-*
           path: out
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wasm
           path: out/wasm
@@ -272,7 +272,7 @@ jobs:
           npm install --no-audit --no-fund "$GITHUB_WORKSPACE/dist/readability-rs-wasm-$VERSION.tgz"
           cp "$GITHUB_WORKSPACE/tests/wasm-smoke.mjs" .
           node wasm-smoke.mjs readability-rs-wasm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: dist
@@ -285,7 +285,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packages
           path: dist
